@@ -75,7 +75,7 @@ const collectionPath = (key: CollectionKey) => `db/${key}.json`
 
 export async function readCollection(key: CollectionKey) {
   const { data, etag } = await readJson<CollectionFile>(collectionPath(key))
-  return { file: data ?? { items: [], updatedAt: null }, etag }
+  return { file: data ?? { items: structuredClone(SEED[key] ?? []), updatedAt: null }, etag }
 }
 
 export async function readAllCollections(): Promise<RaceData> {

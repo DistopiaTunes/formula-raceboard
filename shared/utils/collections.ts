@@ -317,7 +317,8 @@ export function sanitizeItem(collection: CollectionKey, input: Record<string, un
           break
         case 'url':
         case 'image':
-          if (!/^(https?:\/\/|\/api\/media\/)/.test(String(value))) errors.push(`${field.label}: URL inválida`)
+          // URL absoluta ou caminho do próprio site (ex.: /tracks/pista.png)
+          if (!/^(https?:\/\/|\/(?!\/))/.test(String(value))) errors.push(`${field.label}: URL inválida`)
           break
         default:
           value = String(value).slice(0, field.type === 'textarea' ? 5000 : 300)

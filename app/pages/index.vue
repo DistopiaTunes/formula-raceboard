@@ -69,11 +69,9 @@ const equipmentCount = computed(() =>
     <!-- TICKER -->
     <div class="ticker" aria-label="Recordes">
       <div class="ticker-track">
-        <template v-for="n in 2" :key="n">
-          <span v-for="(t, i) in ticker" :key="`${n}-${i}`" class="ticker-item" :aria-hidden="n === 2">
-            <b>◆</b> {{ t }}
-          </span>
-        </template>
+        <span v-for="(t, i) in ticker" :key="i" class="ticker-item">
+          <b>◆</b> {{ t }}
+        </span>
       </div>
     </div>
 
@@ -179,12 +177,10 @@ const equipmentCount = computed(() =>
 .hero-kerb { position: absolute; left: 0; right: 0; bottom: 0; }
 
 /* TICKER */
-.ticker { overflow: hidden; background: var(--red); padding: 12px 0; white-space: nowrap; }
-.ticker-track { display: inline-flex; animation: marquee 40s linear infinite; }
-.ticker:hover .ticker-track { animation-play-state: paused; }
-.ticker-item { padding: 0 28px; font-weight: 700; font-style: italic; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.85rem; }
+.ticker { overflow-x: auto; scrollbar-width: none; background: var(--red); padding: 12px 0; white-space: nowrap; }
+.ticker-track { display: inline-flex; padding: 0 var(--gutter); }
+.ticker-item { padding: 0 28px 0 0; font-weight: 700; font-style: italic; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.85rem; }
 .ticker-item b { margin-right: 10px; opacity: 0.6; }
-@keyframes marquee { to { transform: translateX(-50%); } }
 
 /* SEÇÕES */
 .section { padding-top: 120px; }
