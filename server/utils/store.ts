@@ -89,12 +89,16 @@ export async function readAllCollections(): Promise<RaceData> {
   return Object.fromEntries(entries) as RaceData
 }
 
+const MAX_ATTEMPTS = 7
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 /**
- * Lê, aplica `fn` e grava. Se outra pessoa gravou no meio do caminho
- * (ETag divergente), relê e tenta de novo.
+ * Lê, aplica `fn` e grava. Se o ETag divergir — outra gravação no meio do caminho,
+ * ou o Blob ainda devolvendo a versão anterior logo após uma escrita — relê e
+ * tenta de novo com espera crescente (~0,2 s → ~6 s no total).
  */
 export async function mutateCollection<R>(key: CollectionKey, fn: (items: BaseItem[]) => R): Promise<R> {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     const { file, etag } = await readCollection(key)
     const result = fn(file.items)
     try {
@@ -102,8 +106,11 @@ export async function mutateCollection<R>(key: CollectionKey, fn: (items: BaseIt
       return result
     }
     catch (e) {
-      if (e instanceof BlobPreconditionFailedError && attempt < 3) continue
-      throw e
+      if (!(e instanceof BlobPreconditionFailedError)) throw e
+      if (attempt >= MAX_ATTEMPTS) {
+        throw createError({ statusCode: 409, statusMessage: 'O cadastro estava sendo atualizado. Tente salvar novamente.' })
+      }
+      await sleep(100 * 2 ** attempt + Math.random() * 100)
     }
   }
 }
