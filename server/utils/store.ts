@@ -11,14 +11,18 @@ import type { BaseItem, CollectionKey, RaceData } from '#shared/utils/collection
  * Gravações usam o ETag (ifMatch) para não sobrescrever uma edição concorrente.
  * Imagens ficam em `media/`.
  *
- * Sem BLOB_READ_WRITE_TOKEN (desenvolvimento local), tudo é salvo em `.data/blob/`.
+ * Sem credenciais do Blob (desenvolvimento local), tudo é salvo em `.data/blob/`.
  */
 
 interface CollectionFile { items: BaseItem[], updatedAt: string | null }
 
 const LOCAL_ROOT = join(process.cwd(), '.data', 'blob')
 
-export const usingBlob = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN)
+/**
+ * A Vercel conecta o store de duas formas: token fixo (BLOB_READ_WRITE_TOKEN)
+ * ou OIDC automático (BLOB_STORE_ID + token OIDC do deploy). O SDK aceita as duas.
+ */
+export const usingBlob = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)
 
 function blobAccess(): 'public' | 'private' {
   return useRuntimeConfig().blobAccess === 'private' ? 'private' : 'public'
