@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { dirname, join, normalize, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { BlobNotFoundError, BlobPreconditionFailedError, get, put } from '@vercel/blob'
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob'
 import type { BaseItem, CollectionKey, RaceData } from '#shared/utils/collections'
 
 /**
@@ -17,6 +17,7 @@ import type { BaseItem, CollectionKey, RaceData } from '#shared/utils/collection
 interface CollectionFile { items: BaseItem[], updatedAt: string | null }
 
 const LOCAL_ROOT = join(process.cwd(), '.data', 'blob')
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
  * A Vercel conecta o store de duas formas: token fixo (BLOB_READ_WRITE_TOKEN)
@@ -34,7 +35,11 @@ function localPath(pathname: string) {
   return full
 }
 
-async function readJson<T>(pathname: string): Promise<{ data: T | null, etag?: string }> {
+/**
+ * @param strict exige que o conteúdo seja exatamente a versão atual (usado antes de gravar).
+ *               Para exibição no site, aceita o conteúdo mais recente que conseguir.
+ */
+async function readJson<T>(pathname: string, strict = false): Promise<{ data: T | null, etag?: string }> {
   if (!usingBlob()) {
     try {
       return { data: JSON.parse(await fs.readFile(localPath(pathname), 'utf8')) }
@@ -45,17 +50,42 @@ async function readJson<T>(pathname: string): Promise<{ data: T | null, etag?: s
     }
   }
 
+  // 1) Versão atual pela API (não passa pela CDN).
+  let meta: Awaited<ReturnType<typeof head>>
   try {
-    const res = await get(pathname, { access: blobAccess(), useCache: false })
-    if (!res || res.statusCode !== 200) return { data: null }
-    const text = await new Response(res.stream).text()
-    return { data: JSON.parse(text), etag: res.blob.etag }
+    meta = await head(pathname)
   }
   catch (e) {
     if (e instanceof BlobNotFoundError) return { data: null }
     throw e
   }
+
+  // 2) Conteúdo dessa versão. Em store público, `useCache: false` não tem efeito no SDK
+  //    (a CDN guarda cópia por até 60 s), então pedimos uma URL única por versão.
+  const access = blobAccess()
+  const source = access === 'private' ? pathname : `${meta.url}?v=${encodeURIComponent(normalizeEtag(meta.etag))}`
+  let seen = ''
+  let latest: T | null = null
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const res = await get(source, { access, useCache: false })
+    if (res?.statusCode === 200) {
+      latest = JSON.parse(await new Response(res.stream).text())
+      seen = res.blob.etag
+      // só devolve o conteúdo se for exatamente a versão informada pela API
+      if (normalizeEtag(seen) === normalizeEtag(meta.etag)) return { data: latest, etag: meta.etag }
+      if (!strict) return { data: latest }
+    }
+    await sleep(150 * attempt)
+  }
+  if (!strict && latest) return { data: latest }
+  console.error('[store] versão divergente', { pathname, api: meta.etag, cdn: seen })
+  throw createError({
+    statusCode: 503,
+    statusMessage: `Blob ainda propagando a última versão de ${pathname} (api=${meta.etag} cdn=${seen || 'vazio'}). Tente novamente.`,
+  })
 }
+
+const normalizeEtag = (etag: string) => etag.replace(/^W\//, '').replace(/"/g, '')
 
 async function writeJson(pathname: string, data: unknown, etag?: string) {
   const body = JSON.stringify(data, null, 2)
@@ -77,8 +107,8 @@ async function writeJson(pathname: string, data: unknown, etag?: string) {
 
 const collectionPath = (key: CollectionKey) => `db/${key}.json`
 
-export async function readCollection(key: CollectionKey) {
-  const { data, etag } = await readJson<CollectionFile>(collectionPath(key))
+export async function readCollection(key: CollectionKey, strict = false) {
+  const { data, etag } = await readJson<CollectionFile>(collectionPath(key), strict)
   return { file: data ?? { items: structuredClone(SEED[key] ?? []), updatedAt: null }, etag }
 }
 
@@ -90,7 +120,6 @@ export async function readAllCollections(): Promise<RaceData> {
 }
 
 const MAX_ATTEMPTS = 7
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
  * Lê, aplica `fn` e grava. Se o ETag divergir — outra gravação no meio do caminho,
@@ -99,7 +128,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
  */
 export async function mutateCollection<R>(key: CollectionKey, fn: (items: BaseItem[]) => R): Promise<R> {
   for (let attempt = 1; ; attempt++) {
-    const { file, etag } = await readCollection(key)
+    const { file, etag } = await readCollection(key, true)
     const result = fn(file.items)
     try {
       await writeJson(collectionPath(key), { items: file.items, updatedAt: new Date().toISOString() }, etag)
