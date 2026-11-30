@@ -31,8 +31,8 @@ onMounted(() => {
       </button>
 
       <nav class="nav" aria-label="Principal">
-        <NuxtLink v-for="(l, i) in links" :key="l.to" :to="l.to" class="link" :style="{ '--i': i }">
-          <span class="idx mono">0{{ i + 1 }}</span>{{ l.label }}
+        <NuxtLink v-for="l in links" :key="l.to" :to="l.to" class="link">
+          {{ l.label }}
         </NuxtLink>
       </nav>
     </div>
@@ -66,7 +66,6 @@ onMounted(() => {
   color: var(--muted);
   transition: color 0.25s;
 }
-.idx { margin-right: 6px; font-size: 0.62rem; color: var(--dim); }
 .link::after {
   content: '';
   position: absolute;
