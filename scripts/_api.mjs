@@ -29,6 +29,13 @@ export function splitSectors(total, between, w1 = [0.32, 0.34], w2 = [0.34, 0.37
   return { time: fmtLap(s1 + s2 + s3), s1: fmtLap(s1), s2: fmtLap(s2), s3: fmtLap(s3) }
 }
 
+/** "0:51.645" → 51645 (tempos ficam salvos em ms) */
+const lapToMs = (v) => {
+  const m = typeof v === 'string' && v.match(/^(\d+):(\d{2})\.(\d{3})$/)
+  return m ? Number(m[1]) * 60000 + Number(m[2]) * 1000 + Number(m[3]) : v
+}
+const sameValue = (a, b) => (a ?? null) === (lapToMs(b) ?? null)
+
 export const byName = item => item.name
 export const byModel = item => `${item.brandId}|${item.model}`
 export const byLap = item => `${item.pilotId}|${item.trackId}|${item.session}|${item.date}`
@@ -60,6 +67,7 @@ export async function connect() {
   const cookie = login.headers.get('set-cookie').split(';')[0]
 
   const created = {}
+  const updated = {}
   const reused = {}
 
   /**
@@ -73,20 +81,43 @@ export async function connect() {
       reused[collection] = (reused[collection] ?? 0) + 1
       return existing.id
     }
+    const json = await send('POST', `/api/admin/${collection}`, body, collection)
+    data[collection].push(json)
+    created[collection] = (created[collection] ?? 0) + 1
+    return json.id
+  }
+
+  /**
+   * Cria o item, ou atualiza o existente (mesma chave `matchBy`) com os campos de `body`.
+   * Só grava se algo mudou. O PUT recebe o item completo: campos ausentes seriam apagados.
+   */
+  async function upsert(collection, body, matchBy) {
+    const existing = data[collection].find(item => matchBy(item) === matchBy(body))
+    if (!existing) return ensure(collection, body, matchBy)
+    const changed = Object.keys(body).filter(k => !sameValue(existing[k], body[k]))
+    if (!changed.length) {
+      reused[collection] = (reused[collection] ?? 0) + 1
+      return existing.id
+    }
+    const json = await send('PUT', `/api/admin/${collection}/${existing.id}`, { ...existing, ...body }, collection)
+    Object.assign(existing, json)
+    updated[collection] = (updated[collection] ?? 0) + 1
+    return existing.id
+  }
+
+  async function send(method, path, body, label) {
     for (let attempt = 1; ; attempt++) {
       let status = 0
       let message = ''
       try {
-        const r = await fetch(`${BASE}/api/admin/${collection}`, {
-          method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
+        const r = await fetch(`${BASE}${path}`, {
+          method, headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
         })
         status = r.status
         const json = await r.json().catch(() => ({}))
         if (r.ok) {
-          data[collection].push(json)
-          created[collection] = (created[collection] ?? 0) + 1
           await sleep(150)
-          return json.id
+          return json
         }
         message = json.statusMessage ?? r.statusText
       }
@@ -94,21 +125,21 @@ export async function connect() {
         message = e.message
       }
       const transient = status === 0 || status === 409 || status === 429 || status >= 500
-      if (!transient || attempt >= 6) throw new Error(`${collection} (HTTP ${status || 'rede'}): ${message}`)
+      if (!transient || attempt >= 6) throw new Error(`${label} (HTTP ${status || 'rede'}): ${message}`)
       const wait = 500 * 2 ** (attempt - 1)
-      console.log(`  … ${collection}: ${message} — nova tentativa em ${wait / 1000}s`)
+      console.log(`  … ${label}: ${message} — nova tentativa em ${wait / 1000}s`)
       await sleep(wait)
     }
   }
 
   function summary() {
-    console.log('\nResumo (criados / já existiam):')
+    console.log('\nResumo (criados / atualizados / sem mudança):')
     for (const key of Object.keys(data)) {
-      if (created[key] || reused[key]) {
-        console.log(`  ${key.padEnd(9)} ${String(created[key] ?? 0).padStart(3)} / ${reused[key] ?? 0}`)
+      if (created[key] || updated[key] || reused[key]) {
+        console.log(`  ${key.padEnd(9)} ${String(created[key] ?? 0).padStart(3)} / ${String(updated[key] ?? 0).padStart(3)} / ${reused[key] ?? 0}`)
       }
     }
   }
 
-  return { BASE, data, ensure, summary }
+  return { BASE, data, ensure, upsert, summary }
 }

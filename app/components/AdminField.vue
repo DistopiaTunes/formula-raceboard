@@ -74,7 +74,8 @@ async function upload(event: Event) {
         </label>
         <button v-if="model" type="button" class="link" @click="model = null">remover</button>
       </div>
-      <input :id="id" v-model="model" type="url" class="input" placeholder="…ou cole uma URL">
+      <!-- type="text": o navegador recusaria caminhos do próprio site (/tracks/...) em type="url" -->
+      <input :id="id" v-model="model" type="text" inputmode="url" class="input" placeholder="…ou cole uma URL ou caminho (/tracks/...)">
       <p v-if="uploadError" class="err">{{ uploadError }}</p>
     </div>
 

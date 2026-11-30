@@ -1,43 +1,36 @@
 /**
- * Cadastra a pista Embark Kart Eletric (500 m, 13 curvas, fácil) e voltas fictícias
- * dos pilotos já cadastrados (rode antes o seed-fake.mjs).
+ * Cadastra/atualiza a pista Embark Kart Eletric (ficha em scripts/data/tracks.mjs)
+ * e voltas fictícias dos pilotos já cadastrados (rode antes o seed-fake.mjs).
  *
  *   node scripts/seed-embark.mjs                                                        → local
  *   $env:ADMIN_PASSWORD='...'; node scripts/seed-embark.mjs https://formula-raceboard.vercel.app
  *
- * Pode ser rodado de novo: nada é duplicado.
+ * Pode ser rodado de novo: nada é duplicado, e voltas existentes são atualizadas se os tempos mudarem.
  * As imagens (/tracks/embark-kart-eletric*.png) precisam estar publicadas no deploy.
  */
 import { byLap, byName, connect, createRandom, splitSectors } from './_api.mjs'
+import { EMBARK } from './data/tracks.mjs'
 
-const { BASE, data, ensure, summary } = await connect()
+const { BASE, data, upsert, summary } = await connect()
 const { between } = createRandom(500)
 console.log(`Populando ${BASE}…\n`)
 
 /* ---------- Pista ---------- */
-const LENGTH = 500
-const trackId = await ensure('tracks', {
-  name: 'Embark Kart Eletric',
-  location: 'Kart elétrico',
-  layout: '/tracks/embark-kart-eletric.png',
-  logo: '/tracks/embark-kart-eletric-logo.png',
-  description: 'Traçado curto e fluido, com 13 curvas em 500 metros. Bom para estreantes, mas sem margem para erro na volta rápida.',
-  length: LENGTH,
-  turns: 13,
-  difficulty: 'facil',
-}, byName)
+const LENGTH = EMBARK.length
+const trackId = await upsert('tracks', EMBARK, byName)
 
 /* ---------- Voltas ---------- */
-// Pista curta, sem retas longas: velocidade máxima menor (42–46,5 km/h),
-// mas média mais alta que no Mônaco (~32–35 km/h) por ter curvas mais abertas.
+// Pista curta (reta máxima de 50 m): velocidade máxima menor (42–46,5 km/h),
+// média ~31–35 km/h. Tempos-base definidos por velocidade média, então
+// acompanham a extensão da pista se ela mudar.
 const pace = {
-  'Lucas Ferraz': { base: 51.6, vmax: 46.3 },
-  'Marina Costa': { base: 51.3, vmax: 45.9 }, // leve e precisa: rende mais em pista travada
-  'Rafael Nunes': { base: 52.4, vmax: 46.5 },
-  'Beatriz Almeida': { base: 52.0, vmax: 44.8 },
-  'Diego Ramos': { base: 53.9, vmax: 45.4 },
-  'Thiago Moreira': { base: 54.8, vmax: 43.6 },
-  'Camila Prado': { base: 56.9, vmax: 42.2 },
+  'Lucas Ferraz': { avg: 34.9, vmax: 46.3 },
+  'Marina Costa': { avg: 35.1, vmax: 45.9 }, // leve e precisa: rende mais em pista travada
+  'Rafael Nunes': { avg: 34.4, vmax: 46.5 },
+  'Beatriz Almeida': { avg: 34.6, vmax: 44.8 },
+  'Diego Ramos': { avg: 33.4, vmax: 45.4 },
+  'Thiago Moreira': { avg: 32.8, vmax: 43.6 },
+  'Camila Prado': { avg: 31.6, vmax: 42.2 },
 }
 
 const sessions = [
@@ -46,7 +39,10 @@ const sessions = [
   { session: 'corrida', date: '2026-11-29', extra: [0.2, 1.0] },
 ]
 
-for (const [name, { base, vmax }] of Object.entries(pace)) {
+const scale = LENGTH / 500 // variações por sessão foram calibradas para 500 m
+
+for (const [name, { avg, vmax }] of Object.entries(pace)) {
+  const base = LENGTH / (avg / 3.6)
   const pilot = data.pilots.find(p => p.name === name)
   if (!pilot) {
     console.log(`  (piloto "${name}" não encontrado — pulando; rode antes o seed-fake.mjs)`)
@@ -54,14 +50,14 @@ for (const [name, { base, vmax }] of Object.entries(pace)) {
   }
   const equipment = { brandId: pilot.brandId, motorId: pilot.motorId, wheelId: pilot.wheelId, bearingId: pilot.bearingId }
   for (const s of sessions) {
-    const total = base + between(...s.extra)
-    await ensure('laps', {
+    const total = base + between(...s.extra) * scale
+    await upsert('laps', {
       pilotId: pilot.id, trackId, ...splitSectors(total, between),
       topSpeed: +(vmax - between(0, 1.2)).toFixed(1),
       date: s.date, session: s.session, conditions: 'seco', ...equipment,
     }, byLap)
   }
-  console.log(`${String(pilot.code).padEnd(4)} base ${base.toFixed(1)}s  média ≈ ${(LENGTH / base * 3.6).toFixed(1)} km/h  vmax ${vmax} km/h`)
+  console.log(`${String(pilot.code).padEnd(4)} base ${base.toFixed(1)}s  média ≈ ${avg} km/h  vmax ${vmax} km/h`)
 }
 
 summary()
